@@ -149,6 +149,13 @@ long sys_fork(void)
 		// its socket bitmap (the raw syscall path does not run the host's atfork handlers).
 		__darling_elf_postfork_child();
 
+		// Yama's ptrace exception is not inherited, and darlingserver is not
+		// our ancestor, so without it the server cannot read or write our
+		// memory (process_vm_*: EPERM). libc's fork() renews it later in
+		// mach_driver_init, but posix_spawn's child goes straight to execve,
+		// whose first RPC already needs it.
+		LINUX_SYSCALL(__NR_prctl, 0x59616d61 /* PR_SET_PTRACER */, (unsigned long)-1 /* PR_SET_PTRACER_ANY */, 0UL, 0UL, 0UL);
+
 		// the old RPC FD will be closed in `guard_table_postfork_child`;
 		// we don't need to close it ourselves.
 		// that should also take care of closing descriptors for any other threads.

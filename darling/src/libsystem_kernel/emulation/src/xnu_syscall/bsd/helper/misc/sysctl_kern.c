@@ -28,6 +28,7 @@
 #include <darling/emulation/xnu_syscall/bsd/helper/misc/boottime.h>
 
 #include <darling-config.h>
+#include <darling/emulation/other/mach/lkm.h>
 
 #define _KERN_BOOTSESSIONUUID 1100
 // the number macOS 26.7.3 gives kern.iossupportversion
@@ -492,6 +493,11 @@ sysctl_handler(handle_usrstack64)
 }
 
 static sysctl_handler(handle_osproductversion) {
+	// As on iOS, an iOS app sees the iOS version here, not the macOS one; apps (Rust's std,
+	// for one) answer #available from this, and must not take paths for iOS APIs Darling lacks.
+	if (mach_driver_main_is_ios())
+		return copyout_string(EMULATED_IOS_OSPRODUCTVERSION, (char*)old, oldlen);
+
 	const char* s = EMULATED_OSPRODUCTVERSION;
 	const dserver_platform_identity_t* identity = platform_identity();
 	if (identity != NULL && identity->os_product_version[0] != '\0')
