@@ -27,6 +27,7 @@
 #include <darling/emulation/linux_premigration/signal/tsd_trap.h>
 #include <darling/emulation/linux_premigration/signal/arm64_insn_emu.h>
 #include <darling/emulation/linux_premigration/signal/raw_svc.h>
+#include <darling/emulation/conversion/duct_errno.h>
 #include <darling/emulation/xnu_syscall/bsd/bsd_syscall_table.h>
 #include <darling/emulation/xnu_syscall/mach/mach_syscall_table.h>
 #include <mach/message.h>
@@ -944,6 +945,7 @@ static bool emulate_arm64_sigill(const struct linux_siginfo* info, struct linux_
 // private UDF brings it back here to resume with the registers it had, as the
 // kernel would have left them, but for x0 and the carry flag.
 #define DARLING_SVC_INSTRUCTION 0xD4001001U // SVC #0x80
+#define LINUX_SVC_INSTRUCTION   0xD4000001U // SVC #0
 #define DARLING_SVC_RETURN      0x0000DA20U // UDF #0xda20, past the TSD read's range
 #define DARLING_SVC_RED_ZONE    128         // Darwin's, which the caller may be using
 #define PSTATE_C                (1ULL << 29)
@@ -1015,6 +1017,18 @@ static bool enter_darling_svc(struct linux_ucontext* ctxt)
 
     regs->sp = sp;
     regs->pc = (uintptr_t)&darling_svc_thunk;
+    return true;
+}
+
+// A Linux call the filter refuses, made by Darling itself: it is one this kernel does not
+// have, as far as the caller is concerned, and the caller does without it.
+static bool refuse_linux_svc(struct linux_ucontext* ctxt)
+{
+    struct linux_gregset* regs = &ctxt->uc_mcontext.gregs;
+    if ( *(const uint32_t*)(regs->pc - sizeof(uint32_t)) != LINUX_SVC_INSTRUCTION )
+        return false;
+
+    regs->regs[0] = (unsigned long long)-LINUX_ENOSYS;
     return true;
 }
 
@@ -1121,7 +1135,7 @@ void sigexc_handler(int linux_signum, struct linux_siginfo* info, struct linux_u
             && leave_darling_svc(ctxt) )
         return;
     if ( linux_signum == LINUX_SIGSYS && info && info->si_code == 1 /* SYS_SECCOMP */
-            && enter_darling_svc(ctxt) )
+            && (enter_darling_svc(ctxt) || refuse_linux_svc(ctxt)) )
         return;
 #endif
 	// the same for a signal delivered as a Mach exception, which can stop the thread for long
